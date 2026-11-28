@@ -17,7 +17,7 @@ from utils.brand_detector import BrandDetector
 
 logger = logging.getLogger(__name__)
 
-IMAGE_CDN = "https://cdn.cartpe.in/images"
+IMAGE_CDN = "https://cdn.cartpe.shop/images"
 GALLERY_MD = "gallery_md"
 
 API_ERRORS = (requests.RequestException, ValueError, InvalidTag)
