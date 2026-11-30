@@ -6,12 +6,13 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from mysql.connector import Error as MySQLError
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, SecretStr, field_validator
 
 from api.deps import require_admin
 from config.database import DatabaseManager
 from services.csv_service import CSVService
 from services.shopify_delivery_queue import delivery_is_pending
+from services.shopify_delivery_routes import save_delivery_route, shop_hostname
 from services.subscription_service import SubscriptionService
 from utils.timeutil import parse_date
 
@@ -197,3 +198,49 @@ async def extend_subscription(
             cursor.close()
 
     return {"success": True, "expires_at": request.expires_at}
+
+
+class ShopifyDeliveryRouteRequest(BaseModel):
+    buyer_domain: str
+    endpoint: str
+    signing_secret: SecretStr
+
+
+@router.put(
+    "/subscriptions/{subscription_id}/shopify-delivery",
+    dependencies=[Depends(require_admin)],
+)
+def configure_shopify_delivery(
+    subscription_id: int,
+    request: ShopifyDeliveryRouteRequest,
+) -> dict:
+    try:
+        shop = shop_hostname(request.buyer_domain)
+        buyer_domain = f"https://{shop}"
+        matches = DatabaseManager.execute_query(
+            """SELECT id FROM api_subscriptions
+               WHERE id = %s AND buyer_domain = %s AND platform = 'shopify'""",
+            (subscription_id, buyer_domain),
+            fetch=True,
+        )
+        if not matches:
+            raise HTTPException(
+                status_code=404,
+                detail="Shopify subscription does not match this store",
+            )
+
+        save_delivery_route(
+            buyer_domain,
+            request.endpoint,
+            request.signing_secret.get_secret_value(),
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    except (MySQLError, OSError, RuntimeError) as error:
+        logger.error("Unable to save Shopify delivery route: %s", type(error).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Shopify delivery routing is unavailable",
+        ) from None
+
+    return {"success": True, "shop": shop}

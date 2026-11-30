@@ -3,59 +3,15 @@
 import hashlib
 import hmac
 import logging
-import os
 import time
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import requests
 
+from services.shopify_delivery_routes import delivery_configuration
+
 logger = logging.getLogger(__name__)
-
-
-def _configuration(buyer_domain: str):
-    endpoint = os.getenv("SHOPIFY_SYNC_URL", "").strip()
-    secret_hex = os.getenv("SOURCE_WEBHOOK_SECRET", "").strip()
-    target = urlsplit(endpoint)
-    if (
-        not target.hostname
-        or target.path != "/api/source/imports"
-        or target.query
-        or target.fragment
-        or target.username
-        or target.password
-        or (
-            target.scheme != "https"
-            and not (
-                target.scheme == "http"
-                and target.hostname in {"localhost", "127.0.0.1", "::1"}
-            )
-        )
-    ):
-        raise ValueError(
-            "Configure SHOPIFY_SYNC_URL as the app's HTTPS /api/source/imports endpoint"
-        )
-    if len(secret_hex) != 64 or any(c not in "0123456789abcdef" for c in secret_hex):
-        raise ValueError(
-            "SOURCE_WEBHOOK_SECRET must contain 64 lowercase hexadecimal characters"
-        )
-    domain = urlsplit(buyer_domain)
-    shop = domain.hostname or ""
-    if (
-        domain.scheme != "https"
-        or not shop.endswith(".myshopify.com")
-        or domain.path not in {"", "/"}
-        or domain.query
-        or domain.fragment
-        or domain.port
-        or domain.username
-        or domain.password
-    ):
-        raise ValueError(
-            "Shopify buyer_domain must be its canonical HTTPS myshopify.com URL"
-        )
-    return endpoint, secret_hex, shop
 
 
 class DeliveryDeferred(Exception):
@@ -77,7 +33,7 @@ def _retry_after(value):
 
 def _send(csv_path: str, subscription_id: int, buyer_domain: str,
           delivery_id: str, generated: str, content_hash: str) -> bool:
-    endpoint, secret_hex, shop = _configuration(buyer_domain)
+    endpoint, secret_hex, shop = delivery_configuration(buyer_domain)
     path = Path(csv_path)
     for attempt in range(3):
         timestamp = str(int(time.time()))
@@ -141,6 +97,6 @@ def _send(csv_path: str, subscription_id: int, buyer_domain: str,
 
 def deliver_shopify_csv(csv_path: str, subscription_id: int, buyer_domain: str) -> bool:
     # Validate configuration before retaining any delivery.
-    _configuration(buyer_domain)
+    delivery_configuration(buyer_domain)
     from services.shopify_delivery_queue import submit_delivery
     return submit_delivery(csv_path, subscription_id, buyer_domain)
